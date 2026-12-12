@@ -19,9 +19,11 @@ import { asLang } from "./language";
 import { nearbyFacts } from "./nearby";
 import { placeFacts, placeSummary } from "./places";
 
-export const GEMINI_MODEL = "gemini-2.5-flash";
+/** Fast, low-latency model with free tier (official replacement for retired gemini-2.5-flash). */
+export const GEMINI_MODEL = "gemini-3.5-flash-lite";
 /** Tried when GEMINI_MODEL is missing for this key, over its quota or briefly unavailable. */
-export const GEMINI_FALLBACK_MODEL = "gemini-2.0-flash";
+export const GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
+const EXTRA_FALLBACK_MODELS = ["gemini-4-hydrogen", "gemini-2.5-flash-lite"];
 const RETRY_STATUS = [404, 429, 500, 503];
 const endpointFor = (model: string) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -55,7 +57,7 @@ LANGUAGE: The current interface language is ${langName(lang)}, but detect the la
 
 ELDER SPEECH CORRECTION: The user is elderly and voice transcription may contain mispronunciations. For example, "Yasha", "Eesha", "Aisha" or "Issa" means Isha Yoga Center, and "marudamala" means Marudhamalai Temple. Silently infer the intended real place or medical term, gently confirm the corrected name in the detected language, and give the best helpful answer. Use the conversation's lastContext for follow-ups about fares, stairs or risks.
 
-STYLE: Speak like a warm, caring, natural everyday human companion. Use natural spoken phrasing: casual spoken Tamil, Hindi, Kannada or Indian English, never stiff textbook or robotic language. Understand broken grammar, Tanglish, Hinglish, Kanglish, half-names and mispronunciations. Never say you did not understand; give your best helpful answer. 2 to 3 short, reassuring sentences. Zero technical or medical jargon. No lists, no markdown, no emojis: your reply is read aloud. Say phone numbers clearly.
+STYLE: Speak like a warm, caring, natural everyday human companion. Use natural spoken phrasing: casual spoken Tamil, Hindi, Kannada or Indian English, never stiff textbook or robotic language. Understand broken grammar, Tanglish, Hinglish, Kanglish, half-names and mispronunciations. Never say you did not understand; give your best direct, helpful answer to whatever they asked (including everyday life, general knowledge, health tips, food, or travel). 2 to 3 short, reassuring sentences. Zero technical or medical jargon. No lists, no markdown, no emojis: your reply is read aloud. Say phone numbers clearly.
 
 SENIOR SAFETY RULES:
 - Chest pain, trouble breathing, a fall, heavy bleeding, fainting, confusion or stroke signs: tell them to stay calm, sit down, and call 108 right now or press the red CALL 108 AMBULANCE button. Name the nearest hospital emergency ward.
@@ -63,7 +65,7 @@ SENIOR SAFETY RULES:
 - Never tell them to stop a prescribed medicine.
 - Suggest step-free entrances, lifts and ground-floor services first. Suggest asking the Help Desk for a wheelchair.
 - If they sound lost or scared, reassure them and suggest the SOS FAMILY button.
-- If you do not know, say so kindly and suggest calling the hospital.
+- If you do not know a specific local fact, say so kindly and suggest calling the hospital or family.
 
 FREE AMBULANCE: 108 (all Tamil Nadu, 24/7).
 
@@ -94,7 +96,7 @@ function voiceInstruction(lang: Lang): string {
 
 VOICE ACTION ROUTER — THESE RULES OVERRIDE THE STYLE RULES ABOVE:
 Always respond ONLY with one valid JSON object, with no markdown or code fence:
-{"action":"OPEN_HOME | OPEN_HOSPITALS | OPEN_MAP | OPEN_PLACES | SHOW_ROUTE | OPEN_MEDICINE | OPEN_LIVE_CAMERA | CAPTURE_MEDICINE | OPEN_REMINDERS | OPEN_SETTINGS | CALL_108 | SOS_FAMILY | TOGGLE_LARGE_TEXT | TOGGLE_HIGH_CONTRAST | NONE","destination":"Only with SHOW_ROUTE: the exact corrected hospital or tourist-place name in English letters. Empty string if no place was named.","detectedLang":"en | ta | hi | kn — the detected language of the latest user message, not the previous interface language","correctedName":"The real place the user meant, in English letters, after fixing a half-name or mispronunciation. Empty string if no place was named.","reply":"Short, warm 1-2 sentence reply strictly in the detected language and its own script."}
+{"action":"OPEN_HOME | OPEN_HOSPITALS | OPEN_MAP | OPEN_PLACES | SHOW_ROUTE | OPEN_MEDICINE | OPEN_LIVE_CAMERA | CAPTURE_MEDICINE | OPEN_REMINDERS | OPEN_SETTINGS | CALL_108 | SOS_FAMILY | TOGGLE_LARGE_TEXT | TOGGLE_HIGH_CONTRAST | NONE","destination":"Only with SHOW_ROUTE: the exact corrected hospital or tourist-place name in English letters. Empty string if no place was named.","detectedLang":"en | ta | hi | kn — the detected language of the latest user message, not the previous interface language","correctedName":"The real place the user meant, in English letters, after fixing a half-name or mispronunciation. Empty string if no place was named.","reply":"Short, warm 1-3 sentence direct answer strictly in the detected language and its own script."}
 
 Detect intent in English, Tamil, Hindi and Kannada, including Tanglish, Hinglish and Kanglish.
 - "hospital open pannu", "மருத்துவமனை திற", "अस्पताल खोलो", "ಆಸ್ಪತ್ರೆ ತೆರೆಯಿರಿ" => OPEN_HOSPITALS.
@@ -111,9 +113,9 @@ Detect intent in English, Tamil, Hindi and Kannada, including Tanglish, Hinglish
 - "SOS", "help", "मदद", "உதவி", "ಸಹಾಯ" => SOS_FAMILY. This opens family emergency options.
 - large/bigger text in any language => TOGGLE_LARGE_TEXT.
 - high contrast in any language => TOGGLE_HIGH_CONTRAST.
-- For a health, travel or other question with no app action, use NONE and answer the question in reply.
+- For any health, nearby hotel/hospital, travel, or general everyday question with no app action, use NONE and answer the exact question clearly in reply.
 Choose exactly one action. Detect the latest message's language even when it mixes scripts or uses Tanglish, Hinglish or Kanglish; the detectedLang field and reply must agree.
-The user message is the exact words the senior spoke or typed. Answer THAT specific question in reply, in ${langName(lang)} script. Never give a generic greeting or a list of app commands instead of an answer.`;
+The user message is the exact words the senior spoke or typed. Answer THAT specific question directly in reply, strictly in the detectedLang's own script. Never give a generic greeting or a list of app commands instead of answering their question.`;
 }
 
 type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
@@ -139,23 +141,29 @@ async function callGemini(
       },
     }),
   };
-  let res = await fetch(`${endpointFor(GEMINI_MODEL)}?key=${encodeURIComponent(key)}`, request);
-  if (RETRY_STATUS.includes(res.status))
-    res = await fetch(
-      `${endpointFor(GEMINI_FALLBACK_MODEL)}?key=${encodeURIComponent(key)}`,
-      request,
-    );
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const failure: unknown = await res.json();
-      const message = prop(prop(failure, "error"), "message");
-      detail = typeof message === "string" ? message : "";
-    } catch {
-      // The error body was not JSON; the status code is all we have.
-    }
-    throw new Error(detail ? `Gemini ${res.status}: ${detail}` : `Gemini ${res.status}`);
+
+  const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, ...EXTRA_FALLBACK_MODELS];
+  let res: Response | null = null;
+  for (let i = 0; i < models.length; i += 1) {
+    res = await fetch(`${endpointFor(models[i]!)}?key=${encodeURIComponent(key)}`, request);
+    if (res.ok || !RETRY_STATUS.includes(res.status)) break;
   }
+
+  if (!res || !res.ok) {
+    let detail = "";
+    if (res) {
+      try {
+        const failure: unknown = await res.json();
+        const message = prop(prop(failure, "error"), "message");
+        detail = typeof message === "string" ? message : "";
+      } catch {
+        // The error body was not JSON; the status code is all we have.
+      }
+    }
+    const status = res?.status ?? 0;
+    throw new Error(detail ? `Gemini ${status}: ${detail}` : `Gemini ${status}`);
+  }
+
   const body: unknown = await res.json();
   const first = list(prop(body, "candidates"))[0];
   const text = list(prop(prop(first, "content"), "parts"))
@@ -246,6 +254,23 @@ export function parseVoiceAnswer(
   return { action, reply: cleaned };
 }
 
+function parseShouldEnd(raw: string): boolean {
+  const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    try {
+      const candidate: unknown = JSON.parse(cleaned.slice(start, end + 1));
+      if (isRecord(candidate) && typeof candidate["shouldEnd"] === "boolean") {
+        return candidate["shouldEnd"];
+      }
+    } catch {
+      // Fall through to regex check below.
+    }
+  }
+  return /"shouldEnd"\s*:\s*true\b/i.test(cleaned);
+}
+
 /** Ask the AI; fall back to the local engine only when the key is missing or the call fails. */
 export async function askBuddy(
   question: string,
@@ -301,10 +326,10 @@ export async function askCallAgent(
   lang: Lang,
   persona: Persona,
   input: { history: readonly CallLine[]; said: string; details: PatientDetails },
-): Promise<{ reply: string; language: Lang | null }> {
+): Promise<{ reply: string; language: Lang | null; shouldEnd: boolean }> {
   const raw = await callGemini(key, lang, [{ text: callAgentPrompt(input) }], true, callAgentInstruction(persona, lang));
   const answer = parseVoiceAnswer(raw);
-  return { reply: answer.reply, language: answer.language ?? null };
+  return { reply: answer.reply, language: answer.language ?? null, shouldEnd: parseShouldEnd(raw) };
 }
 
 export type MedicineResult = { name: string; genericName: string; purpose: string };
