@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { planLocal } from "@/elder/assistant";
 import { actionForCommand, matchCommand, type LocalVoiceAction } from "@/elder/commands";
 import { appendVoiceTurn, type LastContext, type VoiceTurn } from "@/elder/conversation";
 import { isSpotAlert, type SpotAlert } from "@/elder/data";
@@ -38,6 +39,7 @@ const PREFS = "elderbuddy_prefs";
 const FAMILY = "elderbuddy_family";
 const SPOTS = "elderbuddy_spots";
 const CONTACTS = "elderbuddy_contacts";
+const MIC_SILENCE_STOP_MS = 1500;
 
 function readJson(key: string): unknown {
   try {
@@ -119,11 +121,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [dialog, setDialog] = useState<DialogKind>("none");
 
   const recRef = useRef<Recognition | null>(null);
+  const silenceTimerRef = useRef<number | null>(null);
   const requestRef = useRef(0);
   const historyRef = useRef<VoiceTurn[]>([]);
   const contextRef = useRef<LastContext | null>(null);
   const collapseTimerRef = useRef<number | null>(null);
   const languageTimerRef = useRef<number | null>(null);
+
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
 
   // Load everything saved on this device once the browser is ready.
   useEffect(() => {
@@ -170,28 +180,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const t = useCallback((k: StrKey) => tr(lang, k), [lang]);
 
-  const say = useCallback((text: string) => {
-    // Never let the app's own voice become the next microphone transcript.
-    const recognition = recRef.current;
-    recRef.current = null;
-    recognition?.abort();
-    setListening(false);
-    if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
-    setVoiceExpanded(true);
-    setSpeaking(true);
-    void speakText(text, langRef.current).then((result) => {
-      // Newer speech took over: it owns the panel now.
-      if (result === "stopped") return;
-      setSpeaking(false);
-      if (result === "done") setVoiceExpanded(false);
-      else collapseTimerRef.current = window.setTimeout(() => setVoiceExpanded(false), 3000);
-    });
-  }, []);
+  const say = useCallback(
+    (text: string) => {
+      // Never let the app's own voice become the next microphone transcript.
+      clearSilenceTimer();
+      const recognition = recRef.current;
+      recRef.current = null;
+      recognition?.abort();
+      setListening(false);
+      if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
+      setVoiceExpanded(true);
+      setSpeaking(true);
+      void speakText(text, langRef.current).then((result) => {
+        // Newer speech took over: it owns the panel now.
+        if (result === "stopped") return;
+        setSpeaking(false);
+        if (result === "done") setVoiceExpanded(false);
+        else collapseTimerRef.current = window.setTimeout(() => setVoiceExpanded(false), 3000);
+      });
+    },
+    [clearSilenceTimer],
+  );
 
   const autoLanguage = useCallback((l: Lang) => {
     if (l === langRef.current) return;
     langRef.current = l;
-    if (recRef.current) recRef.current.lang = localeOf(l);
     setLangState(l);
     const label = LANGS.find((item) => item.code === l)?.label ?? "English";
     setLanguageNotice(fill(tr(l, "languageSwitched"), { language: label }));
@@ -203,7 +216,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     requestRef.current += 1;
     setThinking(false);
     langRef.current = l;
-    if (recRef.current) recRef.current.lang = localeOf(l);
     setLangState(l);
     setLanguageNotice("");
     setSpeaking(false);
@@ -267,7 +279,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (action: LocalVoiceAction, destination = "") => {
       switch (action) {
         case "SHOW_ROUTE":
-          // The map screen finds the place, draws the road route and speaks distance and time.
+          // The map screen finds the place, zooms to the road route and shows risk warnings.
           void navigate({ to: "/map", search: { to: destination.trim() || NEAREST } });
           break;
         case "OPEN_HOSPITALS":
@@ -330,14 +342,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLastContext(context);
   }, []);
 
-  const localizeLastContext = useCallback((language: Lang) => {
-    const previous = contextRef.current;
-    if (!previous) return;
-    const place = touristPlaceById(previous.placeId);
-    if (!place) return;
-    const next = guidanceForPlace(place, previous.fromCentre ? null : previous.from, language);
-    setTravelContext(next);
-  }, [setTravelContext]);
+  const localizeLastContext = useCallback(
+    (language: Lang) => {
+      const previous = contextRef.current;
+      if (!previous) return;
+      const place = touristPlaceById(previous.placeId);
+      if (!place) return;
+      const next = guidanceForPlace(place, previous.fromCentre ? null : previous.from, language);
+      setTravelContext(next);
+    },
+    [setTravelContext],
+  );
 
   useEffect(() => localizeLastContext(lang), [lang, localizeLastContext]);
 
@@ -369,56 +384,95 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setVoiceExpanded(true);
       setTranscript(text);
       setNotice("");
+
       const guidance = detectGuidance(text, askedIn);
       const command = matchCommand(text);
-      // Correct the place before route search; the map speaks route, fare and safety together.
+      const hasKey = keyRef.current !== "";
+
+      // Check local route query. Offline: act and speak immediately. Online: open map immediately,
+      // then let Gemini speak the route, elder risk warning, and handle English-in-Tamil-script switches.
       const routeQuery =
         command === "ambulance" || command === "emergency"
           ? null
-          : localRouteQuery(text, keyRef.current !== "");
+          : localRouteQuery(text, hasKey);
+
       if (routeQuery !== null) {
-        setThinking(false);
         executeAction("SHOW_ROUTE", routeQuery);
-        const answer = `${tr(askedIn, "opRoute")}${guidance ? ` ${guidanceSpeech(guidance, askedIn)}` : ""}`;
-        setReply(answer);
-        setReplyLocal(keyRef.current === "");
-        remember(text, answer, askedIn);
-        if (guidance) setVoiceExpanded(true);
-        else say(answer);
+        if (!hasKey) {
+          setThinking(false);
+          const answer = `${tr(askedIn, "opRoute")}${guidance ? ` ${guidanceSpeech(guidance, askedIn)}` : ""}`;
+          setReply(answer);
+          setReplyLocal(true);
+          remember(text, answer, askedIn);
+          say(answer);
+          return;
+        }
+      }
+
+      const localAction = routeQuery === null && command ? actionForCommand(command) : null;
+
+      // Direct UI commands ("Open hospitals", "Go back", "Call 108", "Large text") act with zero lag
+      // and do not wait for a slow duplicate Gemini round-trip.
+      if (localAction) {
+        setThinking(false);
+        runLocalAction(localAction);
+        remember(text, tr(langRef.current, confirmationFor(localAction)), langRef.current);
         return;
       }
-      const localAction = command ? actionForCommand(command) : null;
 
-      // Basic commands act immediately; Gemini still receives the same transcript.
-      if (localAction) runLocalAction(localAction);
-      else {
-        setReply("");
-        setReplyLocal(false);
-      }
+      setReply("");
+      setReplyLocal(false);
       setThinking(true);
-      void routeBuddy(text, askedIn, keyRef.current, posRef.current, {
+
+      const memory = {
         voiceHistory: historyRef.current,
         lastContext: contextRef.current,
-      })
+      };
+      const localPlan = planLocal(text, askedIn, posRef.current, memory);
+      if (localPlan.context && !guidance) setTravelContext(localPlan.context);
+
+      void routeBuddy(text, askedIn, keyRef.current, posRef.current, memory, localPlan)
         .then((answer) => {
           if (request !== requestRef.current) return;
           const answerLang = answer.language ?? askedIn;
           autoLanguage(answerLang);
           if (answerLang !== askedIn) localizeLastContext(answerLang);
-          if (answer.action !== "NONE" && answer.action !== localAction)
+
+          if (answer.action === "SHOW_ROUTE") {
+            const dest = (answer.destination ?? "").trim();
+            if (routeQuery === null || (dest && dest.toLowerCase() !== routeQuery.toLowerCase())) {
+              executeAction("SHOW_ROUTE", dest || routeQuery || "");
+            }
+          } else if (answer.action !== "NONE") {
             executeAction(answer.action, answer.destination ?? "");
-          // Keep the instant confirmation if the network failed after a local action.
-          if (answer.source === "local" && localAction) return;
+          }
+
           let spokenGuidance = guidance;
           if (guidance && answerLang !== askedIn) {
             const place = touristPlaceById(guidance.placeId);
             if (place) {
-              spokenGuidance = guidanceForPlace(place, guidance.fromCentre ? null : guidance.from, answerLang);
+              spokenGuidance = guidanceForPlace(
+                place,
+                guidance.fromCentre ? null : guidance.from,
+                answerLang,
+              );
               contextRef.current = spokenGuidance;
               setLastContext(spokenGuidance);
             }
           }
-          const answerText = `${answer.reply}${spokenGuidance ? ` ${guidanceSpeech(spokenGuidance, answerLang)}` : ""}`;
+
+          const riskAddon =
+            answer.riskWarning &&
+            answer.reply.length < 140 &&
+            !answer.reply.toLowerCase().includes(answer.riskWarning.slice(0, 18).toLowerCase())
+              ? ` ${answer.riskWarning}`
+              : "";
+          const guidanceAddon =
+            spokenGuidance && answer.action !== "SHOW_ROUTE"
+              ? ` ${guidanceSpeech(spokenGuidance, answerLang)}`
+              : "";
+
+          const answerText = `${answer.reply}${riskAddon}${guidanceAddon}`.trim();
           setReply(answerText);
           setReplyLocal(answer.source === "local");
           remember(text, answerText, answerLang);
@@ -426,7 +480,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: unknown) => {
           if (request !== requestRef.current) return;
-          // Show the real failure; never speak a canned answer in place of Gemini's.
           setNotice(
             `${tr(langRef.current, "aiError")}: ${err instanceof Error ? err.message : String(err)}`,
           );
@@ -435,7 +488,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (request === requestRef.current) setThinking(false);
         });
     },
-    [autoLanguage, detectGuidance, executeAction, localizeLastContext, remember, runLocalAction, say],
+    [
+      autoLanguage,
+      detectGuidance,
+      executeAction,
+      localizeLastContext,
+      remember,
+      runLocalAction,
+      say,
+      setTravelContext,
+    ],
   );
   const askRef = useRef(ask);
   useLayoutEffect(() => {
@@ -443,11 +505,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
 
   const stopListening = useCallback(() => {
+    clearSilenceTimer();
     recRef.current?.stop();
-  }, []);
+  }, [clearSilenceTimer]);
 
   // Called straight from the tap, so the browser starts the microphone at once.
   const startListening = useCallback(() => {
+    clearSilenceTimer();
     stopSpeaking();
     setSpeaking(false);
     setVoiceExpanded(true);
@@ -467,18 +531,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
     rec.continuous = false;
     let heard = "";
     let stopped = false;
+
     rec.addEventListener("result", (e) => {
       heard = transcriptOf(e).text;
       setTranscript(heard);
-      const detected = detectLocalLanguage(heard);
-      if (detected) autoLanguage(detected);
+      // Auto-stop shortly after the user finishes speaking instead of waiting for browser timeout.
+      clearSilenceTimer();
+      if (heard.trim()) {
+        silenceTimerRef.current = window.setTimeout(() => {
+          if (recRef.current === rec) rec.stop();
+        }, MIC_SILENCE_STOP_MS);
+      }
     });
+
     rec.addEventListener("error", (e) => {
+      clearSilenceTimer();
       stopped = true;
       if (e.error === "aborted") return;
       setNotice(tr(langRef.current, e.error === "no-speech" ? "notHeard" : "micBlocked"));
     });
+
     rec.addEventListener("end", () => {
+      clearSilenceTimer();
       setListening(false);
       if (recRef.current !== rec) return;
       recRef.current = null;
@@ -486,6 +560,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (text) askRef.current(text);
       else if (!stopped) setNotice(tr(langRef.current, "notHeard"));
     });
+
     setTranscript("");
     setReply("");
     setNotice("");
@@ -495,9 +570,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       setNotice(tr(langRef.current, "micBlocked"));
     }
-  }, [autoLanguage]);
+  }, [clearSilenceTimer]);
 
   const clearVoice = useCallback(() => {
+    clearSilenceTimer();
     requestRef.current += 1;
     recRef.current?.abort();
     stopSpeaking();
@@ -508,7 +584,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTranscript("");
     setReply("");
     setNotice("");
-  }, []);
+  }, [clearSilenceTimer]);
 
   const expandVoice = useCallback(() => setVoiceExpanded(true), []);
 
