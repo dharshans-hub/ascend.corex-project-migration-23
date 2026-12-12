@@ -8,7 +8,7 @@ import { prop } from "@/elder/json";
 import { detectLocalLanguage } from "@/elder/language";
 import { estimateRideFares, olaBookingUrl, uberBookingUrl } from "@/elder/rides";
 import { localRouteQuery, matchDestination } from "@/elder/routes";
-import { speak, stopSpeaking } from "@/elder/speech";
+import { speakText, stopSpeaking } from "@/elder/speech";
 
 const isha = findTouristPlace("Isha Yoga Center");
 if (!isha) throw new Error("Isha Yoga Center is missing");
@@ -146,7 +146,7 @@ describe("speech output", () => {
       addEventListener() {}
     });
 
-    expect(speak("Vanakkam", "ta-IN")).toBe(true);
+    void speakText("Vanakkam", "ta");
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(prop(synthSpeak.mock.calls[0]?.[0], "rate")).toBe(1);
     expect(prop(synthSpeak.mock.calls[0]?.[0], "lang")).toBe("ta-IN");

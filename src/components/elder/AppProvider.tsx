@@ -23,7 +23,7 @@ import { fill, normalizeContacts, type Contact } from "@/elder/sos";
 import {
   createRecognition,
   listenForVoiceChanges,
-  speak,
+  speakText,
   stopSpeaking,
   transcriptOf,
   type Recognition,
@@ -178,17 +178,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setListening(false);
     if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
     setVoiceExpanded(true);
-    const played = speak(text, localeOf(langRef.current), {
-      onStart: () => setSpeaking(true),
-      onEnd: () => {
-        setSpeaking(false);
-        setVoiceExpanded(false);
-      },
-    });
-    if (!played) {
+    setSpeaking(true);
+    void speakText(text, langRef.current).then((result) => {
+      // Newer speech took over: it owns the panel now.
+      if (result === "stopped") return;
       setSpeaking(false);
-      collapseTimerRef.current = window.setTimeout(() => setVoiceExpanded(false), 3000);
-    }
+      if (result === "done") setVoiceExpanded(false);
+      else collapseTimerRef.current = window.setTimeout(() => setVoiceExpanded(false), 3000);
+    });
   }, []);
 
   const autoLanguage = useCallback((l: Lang) => {
