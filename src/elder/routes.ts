@@ -7,7 +7,10 @@ import { NEARBY_PLACES } from "./nearby";
 
 /** A place a route can end at; markerId is set when the map already shows a pin for it. */
 export type Destination = LatLng & { name: string; markerId: string | null };
-export type RoadRoute = { points: LatLng[]; meters: number; seconds: number };
+export type StepKind = "start" | "left" | "right" | "straight" | "uturn" | "round" | "arrive";
+export type RouteStep = { kind: StepKind; road: string; meters: number };
+/** `approx` marks a straight-line estimate used when the road service cannot be reached. */
+export type RoadRoute = { points: LatLng[]; meters: number; seconds: number; steps: RouteStep[]; approx?: boolean };
 
 /** Sent as the destination when the user asked for a route without naming a place. */
 export const NEAREST = "nearest";
@@ -31,11 +34,6 @@ const NATIVE_ALIASES: Record<string, string[]> = {
 };
 
 const PLACES: { place: Destination; aliases: string[] }[] = [
-  // The owner's exact positions for places to visit, hotels, pharmacies and restaurants come first.
-  ...NEARBY_PLACES.filter((p) => p.category !== "hospital").map((p) => ({
-    place: { name: p.name, lat: p.lat, lng: p.lng, markerId: null },
-    aliases: [p.name, ...p.aliases],
-  })),
   ...HOSPITALS.map((h) => ({
     place: { name: h.name, lat: h.lat, lng: h.lng, markerId: h.id },
     aliases: [...h.aliases, h.short, ...(NATIVE_ALIASES[h.id] ?? [])],
@@ -46,6 +44,11 @@ const PLACES: { place: Destination; aliases: string[] }[] = [
   })),
   ...TOURIST_PLACES.map((p) => ({
     place: { name: p.name, lat: p.lat, lng: p.lng, markerId: p.id },
+    aliases: [p.name, ...p.aliases],
+  })),
+  // Places that have no pin of their own on the map: restaurants and the rest of the nearby list.
+  ...NEARBY_PLACES.filter((p) => p.category !== "hospital").map((p) => ({
+    place: { name: p.name, lat: p.lat, lng: p.lng, markerId: null },
     aliases: [p.name, ...p.aliases],
   })),
 ];
@@ -189,9 +192,9 @@ export function nearestHospital(from: LatLng): Destination {
   return { name: h.name, lat: h.lat, lng: h.lng, markerId: h.id };
 }
 
-/** Look up any other Coimbatore place by name with the free OpenStreetMap search. */
-async function geocode(query: string): Promise<Destination | null> {
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&viewbox=76.80,11.25,77.25,10.85&bounded=1&q=${encodeURIComponent(query)}`;
+const NOMINATIM = "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in";
+
+async function search(url: string, query: string): Promise<Destination | null> {
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) return null;
   const rows: unknown = await res.json();
@@ -203,12 +206,16 @@ async function geocode(query: string): Promise<Destination | null> {
   const lat = Number(text("lat") || Number.NaN);
   const lng = Number(text("lon") || Number.NaN);
   if (!row || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  return {
-    name: text("name") || text("display_name").split(",")[0] || query,
-    lat,
-    lng,
-    markerId: null,
-  };
+  return { name: text("name") || text("display_name").split(",")[0] || query, lat, lng, markerId: null };
+}
+
+/** Any real place by name with the free OpenStreetMap search: around Coimbatore first, then all of India. */
+async function geocode(query: string): Promise<Destination | null> {
+  const q = encodeURIComponent(query);
+  return (
+    (await search(`${NOMINATIM}&viewbox=76.60,11.35,77.35,10.75&bounded=1&q=${q}`, query)) ??
+    (await search(`${NOMINATIM}&q=${q}`, query))
+  );
 }
 
 export async function resolveDestination(query: string, from: LatLng): Promise<Destination | null> {
@@ -224,7 +231,7 @@ export async function resolveDestination(query: string, from: LatLng): Promise<D
 }
 
 export function osrmUrl(from: LatLng, to: LatLng): string {
-  return `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+  return `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson&steps=true`;
 }
 
 /** The real driving route by road from the free OSRM service. */
@@ -250,13 +257,72 @@ export async function fetchRoute(from: LatLng, to: LatLng): Promise<RoadRoute> {
   ) {
     throw new Error(`OSRM ${typeof code === "string" ? code : "no route"}`);
   }
-  return { points, meters: distance, seconds: duration };
+  return { points, meters: distance, seconds: duration, steps: readSteps(route) };
+}
+
+function stepKind(type: unknown, modifier: unknown): StepKind {
+  const turn = typeof modifier === "string" ? modifier : "";
+  if (type === "depart") return "start";
+  if (type === "arrive") return "arrive";
+  if (type === "roundabout" || type === "rotary") return "round";
+  if (turn.includes("uturn")) return "uturn";
+  if (turn.includes("left")) return "left";
+  if (turn.includes("right")) return "right";
+  return "straight";
+}
+
+function readSteps(route: unknown): RouteStep[] {
+  return list(prop(list(prop(route, "legs"))[0], "steps")).map((step) => {
+    const name = prop(step, "name");
+    const meters = prop(step, "distance");
+    const maneuver = prop(step, "maneuver");
+    return {
+      kind: stepKind(prop(maneuver, "type"), prop(maneuver, "modifier")),
+      road: typeof name === "string" ? name.trim() : "",
+      meters: typeof meters === "number" ? meters : 0,
+    };
+  });
+}
+
+/** The few turns worth reading out: the start, the longest named roads in travel order, and the arrival. */
+export function keySteps(steps: readonly RouteStep[], max = 5): RouteStep[] {
+  const merged: RouteStep[] = [];
+  for (const step of steps) {
+    if (step.kind === "arrive" || (!step.road && step.kind !== "start")) continue;
+    const last = merged.at(-1);
+    if (last && last.road === step.road) last.meters += step.meters;
+    else merged.push({ ...step });
+  }
+  const [first, ...rest] = merged;
+  if (!first) return [];
+  const keep = new Set(rest.toSorted((a, b) => b.meters - a.meters).slice(0, Math.max(0, max - 2)));
+  return [first, ...rest.filter((step) => keep.has(step)), { kind: "arrive", road: "", meters: 0 }];
+}
+
+/** The named road that carries most of the journey; "" when no road name is known. */
+export function mainRoad(steps: readonly RouteStep[]): string {
+  const totals = new Map<string, number>();
+  for (const step of steps) if (step.road) totals.set(step.road, (totals.get(step.road) ?? 0) + step.meters);
+  return [...totals].toSorted((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+}
+
+/** Offline stand-in: straight-line distance stretched for real roads, at city driving speed. */
+export function approxRoute(from: LatLng, to: LatLng): RoadRoute {
+  const meters = distanceMeters(from, to) * 1.3;
+  return { points: [from, to], meters, seconds: meters / (25000 / 3600), steps: [], approx: true };
 }
 
 export function routeMinutes(seconds: number): number {
   return Math.max(1, Math.round(seconds / 60));
 }
 
-export function googleNavUrl(to: LatLng): string {
-  return `https://www.google.com/maps/dir/?api=1&destination=${to.lat},${to.lng}&travelmode=driving`;
+/** Google Maps turn-by-turn link; without `from`, Google starts at the phone's own location. */
+export function googleNavUrl(to: LatLng, from: LatLng | null = null): string {
+  const origin = from ? `&origin=${from.lat},${from.lng}` : "";
+  return `https://www.google.com/maps/dir/?api=1${origin}&destination=${to.lat},${to.lng}&travelmode=driving`;
+}
+
+/** The small live route map shown inside the route card. */
+export function embedMapUrl(from: LatLng, to: LatLng): string {
+  return `https://maps.google.com/maps?saddr=${from.lat},${from.lng}&daddr=${to.lat},${to.lng}&output=embed`;
 }
