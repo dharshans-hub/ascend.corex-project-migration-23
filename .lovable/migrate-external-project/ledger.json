@@ -1,0 +1,100 @@
+[
+  {
+    "capability": "code",
+    "source": "code archive: Lovable TanStack Start project (elder-visit-compass)",
+    "outcome": "migrate",
+    "status": "verified",
+    "next_action": "lint clean, 96 tests pass, build OK, all 8 screens load in browser"
+  },
+  {
+    "capability": "schema",
+    "source": "none: no database in source",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "records",
+    "source": "none: all user data is kept on the device (localStorage keys elderbuddy_*)",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "auth identities",
+    "source": "none: login-free app by owner requirement",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "authorization",
+    "source": "none",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "uploaded file bytes",
+    "source": "3 hospital photos referenced by asset pointers of the source project; bytes not in archive",
+    "outcome": "migrate",
+    "status": "verified",
+    "next_action": "3 hospital photos re-registered as assets of this project; load at 960px on hospital detail screen"
+  },
+  {
+    "capability": "external providers",
+    "source": "Google Gemini (browser call with key saved on device or VITE_GEMINI_API_KEY), OpenStreetMap tiles, Nominatim geocoding, OSRM routing, Google Fonts, WhatsApp/Google Maps links",
+    "outcome": "preserve",
+    "status": "verified",
+    "next_action": "OpenStreetMap tiles, place lookup and OSRM road route verified in browser; Gemini call path covered by tests only - live call needs the owner's key entered in Family Settings"
+  },
+  {
+    "capability": "public endpoints",
+    "source": "none",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "callbacks",
+    "source": "none",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "webhooks",
+    "source": "none",
+    "outcome": "not_applicable",
+    "status": "verified",
+    "next_action": ""
+  },
+  {
+    "capability": "schedules",
+    "source": "none server-side; medicine reminders are open-app timers",
+    "outcome": "migrate",
+    "status": "verified",
+    "next_action": "reminder saved, shown due, survives reload"
+  },
+  {
+    "capability": "secrets",
+    "source": "optional VITE_GEMINI_API_KEY build variable; otherwise key entered in Family Settings",
+    "outcome": "preserve",
+    "status": "accepted",
+    "next_action": "no secret stored in the project; owner enters the Gemini key in Family Settings on each device"
+  },
+  {
+    "capability": "cutover",
+    "source": "device-saved data lives per browser and per web address",
+    "outcome": "report",
+    "status": "pending",
+    "next_action": "settings, contacts, reminders and the Gemini key saved in a browser under the old address must be re-entered at the new address"
+  },
+  {
+    "capability": "verification",
+    "source": "build, lint, tests, browser",
+    "outcome": "verify",
+    "status": "verified",
+    "next_action": "live Gemini voice/scan answer not exercised (no key)"
+  }
+]

@@ -1,0 +1,26 @@
+# Current work
+
+- [x] Apply the uploaded navy-and-teal home and shared-screen design without removing existing features.
+- [x] Add locally saved medicine schedules, Taken, 10-minute snooze, and spoken reminders while the app is open.
+- [x] Connect reminders to Home, Family Settings, and voice navigation; verify tests and browser flows.
+- [x] Build persistent daily dose history, current streak, and seven-day view.
+- [x] Add Hindi alongside English, Tamil, and Kannada across labels, voice input, AI replies, and speech output.
+- [x] Route Gemini JSON voice actions to screens, emergency dialogs, and accessibility toggles with a fast four-language fallback.
+- [x] Verify voice routing, language switching, and existing reminder flows with tests and the browser.
+- [x] Add the uploaded Coimbatore places list as a Places to Visit screen, map pins with routes, and voice answers.
+- [x] Upgrade SOS to three priority contacts with a timed, spoken call ladder ending at 108 and a WhatsApp GPS share.
+- [x] Translate place details (timings, risks, restaurants) into Tamil, Hindi and Kannada — drafted wording, awaiting the owner's approval.
+- [x] Replace Medicine Scan with the uploaded reference's layout and flow: camera/gallery inputs, demo scans, generic names, clear failures, pharmacy routes and reminder creation.
+- [x] Fix preview-wide errors, clear lint failures, and make the replaced scanner visibly accessible from Home.
+- [x] Add the uploaded live camera viewfinder, photo capture, retake, camera-permission errors, and gallery fallback without fabricated scan results.
+- [x] Remove the scanner no-key warning and header accessibility buttons; add four-language voice opening and capture for the live camera.
+- [x] SOS auto-calling: demo mode with on-screen ringing, 8-second auto-cut and spoken hand-over; real dialer mode with 20-second and return-to-app escalation; sample contacts for the demo.
+- [x] Add the Live Location card (GPS, street address, refresh, share) and the Safe Outing Monitor (safe area, check-ins, 20-second alert, SOS hand-over, WhatsApp/SMS status) to Home.
+- [x] Add the Medical Records / Medical ID vault (profile, conditions, allergies, medicines, implants, doctor and insurance, report photos, sample record) with entries on Home and in Settings.
+- [x] Smart ambulance (two nearest hospitals within 10 km, then 108; direct 108 otherwise), 20-second steps in both modes, and location + timestamp + Medical ID handoff with WhatsApp/SMS/copy and a saved alert history.
+- [x] Auto-detect and switch English, Tamil, Hindi and Kannada for every voice or typed query, including Gemini-detected language and a visible switch badge.
+- [x] Add elder-friendly phonetic/fuzzy place correction across tourist spots, hospitals and landmarks.
+- [x] Add distance-based Ola/Uber estimates, booking links and localized elder safety guidance for tourist requests.
+- [x] Keep eight-turn voice history and place/fare/safety context for multilingual follow-ups with and without Gemini.
+- [x] Speak at exactly 1x, keep the mic out of spoken replies, and auto-minimize to a Last Answer bar with follow-up and expand controls.
+- [x] Add rule tests and verify the upgraded voice flow in the browser without regressing existing features.
