@@ -2,11 +2,11 @@ import { bestAliasMatch } from "./correction";
 import type { ConversationMemory, LastContext, VoiceTurn } from "./conversation";
 import { HOSPITALS } from "./data";
 import { COIMBATORE, distanceMeters, kmLabel, type LatLng } from "./geo";
-import { tr, type Lang } from "./i18n";
+import { tr, type Lang, type StrKey } from "./i18n";
+import { nearbyById, resolvePlace, type NearbyPlace, type RiskTag } from "./nearby";
 import { placeDetails } from "./place-details";
 import { VISIT_PLACES, placeSummary } from "./places";
-import { fareRange } from "./rides";
-import { estimateRideFares } from "./rides";
+import { estimateRideFares, fareRange } from "./rides";
 import { EXTRA_TOURIST_PLACES, type TouristPlace } from "./tourist-places";
 import { fill } from "./sos";
 
@@ -24,31 +24,66 @@ export function touristPlaceById(id: string): TouristPlace | null {
   return TOURIST_PLACES.find((place) => place.id === id) ?? null;
 }
 
-export function guidanceForPlace(place: TouristPlace, position: LatLng | null, lang: Lang): LastContext {
+type Target = LatLng & { id: string; name: string; area: string };
+
+function buildContext(target: Target, risks: string[], position: LatLng | null, lang: Lang, withHospital: boolean): LastContext {
   const from = position ?? COIMBATORE;
-  const distanceKm = distanceMeters(from, place) / 1000;
-  const nearest = HOSPITALS.toSorted((a, b) => distanceMeters(place, a) - distanceMeters(place, b))[0];
-  const translated = placeDetails(place, lang);
-  const placeRisks = place.localSafety?.[lang] ?? translated.risks;
-  const access = place.localAccess?.[lang] ?? tr(lang, "accessGeneric");
-  const hospital = nearest
-    ? fill(tr(lang, "nearestHospitalDistance"), {
-        name: nearest.name,
-        km: kmLabel(distanceMeters(place, nearest)),
-      })
-    : "";
+  const distanceKm = distanceMeters(from, target) / 1000;
+  const nearest = HOSPITALS.toSorted((a, b) => distanceMeters(target, a) - distanceMeters(target, b))[0];
+  const hospital =
+    withHospital && nearest
+      ? fill(tr(lang, "nearestHospitalDistance"), { name: nearest.name, km: kmLabel(distanceMeters(target, nearest)) })
+      : "";
   return {
-    placeId: place.id,
-    placeName: place.name,
+    placeId: target.id,
+    placeName: target.name,
+    area: target.area,
+    to: { lat: target.lat, lng: target.lng },
     from,
     fromCentre: position === null,
     distanceKm,
     fares: estimateRideFares(distanceKm),
-    safetyRisks: [...placeRisks, access, ...(hospital ? [hospital] : [])],
+    safetyRisks: [...risks, ...(hospital ? [hospital] : [])],
   };
 }
 
+function touristRisks(place: TouristPlace, lang: Lang): string[] {
+  return [
+    ...(place.localSafety?.[lang] ?? placeDetails(place, lang).risks),
+    place.localAccess?.[lang] ?? tr(lang, "accessGeneric"),
+  ];
+}
+
+export function guidanceForPlace(place: TouristPlace, position: LatLng | null, lang: Lang): LastContext {
+  return buildContext(place, touristRisks(place, lang), position, lang, true);
+}
+
+const TAG_KEY: Record<RiskTag, StrKey> = {
+  stairs: "tagStairs", heat: "tagHeat", slippery: "tagSlippery", crowd: "tagCrowd", traffic: "tagTraffic", forest: "tagForest",
+  lift: "tagLift", queue: "tagQueue", spice: "tagSpice", standing: "tagStanding", emergency: "tagEmergency",
+};
+
+/** Fares from the live position plus elder risk notes for a place in the nearby list. */
+export function guidanceForNearby(item: NearbyPlace, position: LatLng | null, lang: Lang): LastContext {
+  const guide = item.guide ? touristPlaceById(item.guide) : null;
+  const risks = guide
+    ? touristRisks(guide, lang)
+    : [...item.tags.map((tag) => tr(lang, TAG_KEY[tag])), tr(lang, item.wheelchair ? "tagWheelYes" : "tagWheelNo")];
+  return buildContext(item, risks, position, lang, item.category !== "hospital");
+}
+
+/** Rebuild a remembered place for a new language or position. */
+export function contextById(id: string, position: LatLng | null, lang: Lang): LastContext | null {
+  const item = nearbyById(id);
+  if (item) return guidanceForNearby(item, position, lang);
+  const place = touristPlaceById(id);
+  return place ? guidanceForPlace(place, position, lang) : null;
+}
+
+/** The nearby list (exact positions, half names) is tried first, then the other places to visit. */
 export function guidanceForText(text: string, position: LatLng | null, lang: Lang): LastContext | null {
+  const item = resolvePlace(text);
+  if (item) return guidanceForNearby(item, position, lang);
   const place = findTouristPlace(text);
   return place ? guidanceForPlace(place, position, lang) : null;
 }
@@ -90,8 +125,8 @@ export function localFollowUp(question: string, memory: ConversationMemory, lang
   if (includesAny(text, FARE_WORDS)) return fareRangeText(context, lang);
   if (includesAny(text, SAFETY_WORDS)) return safetyText(context, lang);
   if (includesAny(text, MORE_WORDS)) {
-    const place = touristPlaceById(context.placeId);
-    return place ? `${placeSummary(place, lang)} ${guidanceSpeech(context, lang)}` : null;
+    const place = touristPlaceById(nearbyById(context.placeId)?.guide ?? context.placeId);
+    return `${place ? `${placeSummary(place, lang)} ` : ""}${guidanceSpeech(context, lang)}`;
   }
   return null;
 }

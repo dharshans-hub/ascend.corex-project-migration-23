@@ -7,6 +7,9 @@ export type VoiceTurn = { question: string; reply: string; lang: Lang };
 export type LastContext = {
   placeId: string;
   placeName: string;
+  area: string;
+  /** Where the ride ends. */
+  to: LatLng;
   from: LatLng;
   fromCentre: boolean;
   distanceKm: number;

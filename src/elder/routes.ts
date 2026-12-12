@@ -3,6 +3,7 @@ import { CHAIN_PHARMACY_PINS, HOSPITALS, HOTELS } from "./data";
 import { COIMBATORE, distanceMeters, type LatLng } from "./geo";
 import { TOURIST_PLACES } from "./guidance";
 import { list, prop } from "./json";
+import { NEARBY_PLACES } from "./nearby";
 
 /** A place a route can end at; markerId is set when the map already shows a pin for it. */
 export type Destination = LatLng & { name: string; markerId: string | null };
@@ -30,6 +31,11 @@ const NATIVE_ALIASES: Record<string, string[]> = {
 };
 
 const PLACES: { place: Destination; aliases: string[] }[] = [
+  // The owner's exact positions for places to visit, hotels, pharmacies and restaurants come first.
+  ...NEARBY_PLACES.filter((p) => p.category !== "hospital").map((p) => ({
+    place: { name: p.name, lat: p.lat, lng: p.lng, markerId: null },
+    aliases: [p.name, ...p.aliases],
+  })),
   ...HOSPITALS.map((h) => ({
     place: { name: h.name, lat: h.lat, lng: h.lng, markerId: h.id },
     aliases: [...h.aliases, h.short, ...(NATIVE_ALIASES[h.id] ?? [])],

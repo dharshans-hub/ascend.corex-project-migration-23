@@ -7,24 +7,10 @@ const SCRIPT_RANGES: { lang: Lang; pattern: RegExp }[] = [
 ];
 
 const ROMAN_HINTS: Record<Lang, string[]> = {
-  en: [
-    "how",
-    "what",
-    "where",
-    "when",
-    "please",
-    "hospital",
-    "route",
-    "price",
-    "cost",
-    "stairs",
-    "visit",
-    "ola",
-    "uber",
-  ],
-  ta: ["epdi", "eppadi", "poganum", "pokkanum", "kovil", "udhavi", "enga", "enge", "vazhi", "kaatu", "sollu", "evlo", "evalavu"],
-  hi: ["kaise", "kaisa", "jana hai", "jaana hai", "madad", "kahan", "kahaa", "dikhao", "batao", "kitna", "rasta", "raasta"],
-  kn: ["hege", "hogodu", "hogabeku", "hogbeku", "sahaya", "elli", "ellide", "daari", "dhaari", "torisi", "heli", "eshtu"],
+  en: ["how", "what", "where", "when", "please", "hospital", "hotel", "near", "nearby", "nearest", "closest", "route", "price", "cost", "stairs", "visit", "ola", "uber"],
+  ta: ["epdi", "eppadi", "yeppadi", "porathu", "poganum", "pokkanum", "enga", "enge", "irukku", "yeruku", "sollu", "venum", "kovil", "sapadu", "udhavi", "marundhu", "aaspathiri", "pakkathula", "pakkam", "hotel", "valikkuthu", "mayakkam", "vazhi", "kaatu", "evlo", "evalavu"],
+  hi: ["kaise", "kaisa", "jana", "jaana", "kahan", "kahaa", "hai", "madad", "batao", "dawai", "aspatal", "paas", "dard", "dikhao", "kitna", "rasta", "raasta"],
+  kn: ["hege", "hogodu", "hogabeku", "hogbeku", "elli", "ellide", "ide", "heli", "beku", "sahaya", "aaspathre", "hatthira", "novu", "daari", "dhaari", "torisi", "eshtu"],
 };
 
 /** Fast on-device detection. Null means that Gemini should decide from the whole message. */

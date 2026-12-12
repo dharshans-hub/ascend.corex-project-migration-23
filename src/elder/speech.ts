@@ -1,7 +1,11 @@
 // Browser-only helpers: call from effects and event handlers, never during render.
 
+import { localeOf, type Lang } from "./i18n";
+import { castVoices, type VoiceProfile } from "./voices";
+
 let availableVoices: SpeechSynthesisVoice[] = [];
 let speechSequence = 0;
+let activeRecognition: Recognition | null = null;
 
 function refreshVoices(): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -17,32 +21,43 @@ export function listenForVoiceChanges(): () => void {
   return () => synth.removeEventListener("voiceschanged", refreshVoices);
 }
 
-export type SpeakOptions = { onStart?: () => void; onEnd?: () => void };
+export type SpeakResult = "done" | "stopped" | "unsupported";
 
-/** Every spoken reply uses normal 1x speed and replaces the previous utterance. */
-export function speak(text: string, locale: string, options: SpeakOptions = {}): boolean {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
+/**
+ * The one way the app talks: 1x speed, the warmest voice the device has for the language, the
+ * microphone paused, and any earlier speech cancelled. The promise always settles, even on
+ * browsers that never report the end of speech: "done" when this text finished (or its safety
+ * time ran out), "stopped" when newer speech or stopSpeaking() replaced it.
+ */
+export function speakText(text: string, lang: Lang, profile: VoiceProfile = {}): Promise<SpeakResult> {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return Promise.resolve("unsupported");
   const sequence = ++speechSequence;
   const synth = window.speechSynthesis;
+  pauseRecognition();
   synth.cancel();
   refreshVoices();
+  const locale = localeOf(lang);
   const u = new SpeechSynthesisUtterance(text);
   u.lang = locale;
   u.rate = 1.0;
-  const wanted = locale.toLowerCase().replace("_", "-");
-  const base = wanted.slice(0, 2);
-  const voice =
-    availableVoices.find((v) => v.lang.toLowerCase().replace("_", "-") === wanted) ??
-    availableVoices.find((v) => v.lang.toLowerCase().replace("_", "-").startsWith(base));
+  u.pitch = profile.pitch ?? 1.0;
+  u.volume = profile.volume ?? 1.0;
+  const voice = castVoices(availableVoices, locale)[profile.role ?? "buddy"];
   if (voice) u.voice = voice;
-  const finish = () => {
-    if (sequence === speechSequence) options.onEnd?.();
-  };
-  u.addEventListener("end", finish, { once: true });
-  u.addEventListener("error", finish, { once: true });
-  options.onStart?.();
-  synth.speak(u);
-  return true;
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = 0;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(sequence === speechSequence ? "done" : "stopped");
+    };
+    timer = window.setTimeout(finish, Math.max(4000, text.length * 95));
+    u.addEventListener("end", finish, { once: true });
+    u.addEventListener("error", finish, { once: true });
+    synth.speak(u);
+  });
 }
 
 export function stopSpeaking(): void {
@@ -76,7 +91,19 @@ export function createRecognition(): Recognition | null {
     Reflect.get(window, "SpeechRecognition"),
     Reflect.get(window, "webkitSpeechRecognition"),
   ].find(isRecognitionCtor);
-  return Ctor ? new Ctor() : null;
+  activeRecognition = Ctor ? new Ctor() : null;
+  return activeRecognition;
+}
+
+/** The app never listens to its own voice: the open microphone is closed before it speaks. */
+function pauseRecognition(): void {
+  const rec = activeRecognition;
+  activeRecognition = null;
+  try {
+    rec?.abort();
+  } catch {
+    // Already stopped.
+  }
 }
 
 export function transcriptOf(e: RecEvent): { text: string; final: boolean } {
