@@ -11,6 +11,7 @@ import {
   Pill as PillIcon,
   RotateCcw,
   Save,
+  Sun,
   Volume2,
   X,
 } from "lucide-react";
@@ -19,9 +20,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "@/components/elder/AppProvider";
 import { useReminders } from "@/components/elder/ReminderProvider";
 import { PageTitle, btn, cardCls } from "@/components/elder/ui";
-import { nearestPharmacies, type MedicineResult } from "@/elder/gemini";
+import { identifyMedicine, nearestPharmacies, type MedicineResult } from "@/elder/gemini";
 import { kmLabel } from "@/elder/geo";
-import { DEMO_MEDICINES, demoMedicine, scanMedicinePhoto } from "@/elder/medicine";
+import { DEMO_MEDICINES, demoMedicine } from "@/elder/medicine";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Live Medicine Photo Scanner — ElderBuddy";
@@ -47,6 +48,11 @@ export const Route = createFileRoute("/scan")({
 });
 
 type Photo = { data: string; preview: string };
+type FacingMode = "environment" | "user";
+type ExtendedCapabilities = MediaTrackCapabilities & {
+  torch?: boolean;
+  focusMode?: string[];
+};
 
 /** Shrinks a phone photo to at most 1280px and returns JPEG base64. */
 async function fileToJpeg(file: File): Promise<Photo> {
@@ -65,14 +71,14 @@ async function fileToJpeg(file: File): Promise<Photo> {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("image");
     context.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const preview = canvas.toDataURL("image/jpeg", 0.85);
+    const preview = canvas.toDataURL("image/jpeg", 0.9);
     return { data: preview.split(",")[1] ?? "", preview };
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-/** Copies the current live video frame without stopping the camera itself. */
+/** Copies the current live video frame at high clarity without stopping the camera itself. */
 function videoToJpeg(video: HTMLVideoElement, canvas: HTMLCanvasElement): Photo | null {
   if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
   const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
@@ -81,7 +87,7 @@ function videoToJpeg(video: HTMLVideoElement, canvas: HTMLCanvasElement): Photo 
   const context = canvas.getContext("2d");
   if (!context) return null;
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  const preview = canvas.toDataURL("image/jpeg", 0.9);
+  const preview = canvas.toDataURL("image/jpeg", 0.92);
   return { data: preview.split(",")[1] ?? "", preview };
 }
 
@@ -106,11 +112,16 @@ function ScanPage() {
   const galleryRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const resultRef = useRef<HTMLElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const cameraRequestRef = useRef(0);
   const handledCaptureRef = useRef(0);
+
   const [cameraState, setCameraState] = useState<CameraState>("off");
   const [cameraReady, setCameraReady] = useState(false);
+  const [facing, setFacing] = useState<FacingMode>("environment");
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState("");
   const [scan, setScan] = useState<Scan | null>(null);
@@ -123,6 +134,8 @@ function ScanPage() {
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     setCameraReady(false);
+    setTorchSupported(false);
+    setTorchOn(false);
   };
 
   const closeCamera = () => {
@@ -148,21 +161,40 @@ function ScanPage() {
       .join(". ");
     const introduction = result
       ? `${demo ? `${t("demoBadge")}. ` : ""}${t("medicine")}: ${result.name}. ${result.genericName ? `${t("genericName")}: ${result.genericName}.` : ""} ${result.purpose} ${t("doctorNote")}`
-      : t("scanNoAi");
-    const spoken = `${introduction} ${t("buyAt")}: ${places}. ${t("stockNote")}`;
+      : effectiveKey
+        ? "Could not clearly read the medicine name. Please hold the strip steady in good light and retake the photo."
+        : t("scanNoAi");
+    const spoken = result
+      ? `${introduction} ${t("buyAt")}: ${places}. ${t("stockNote")}`
+      : introduction;
     setScan({ result, shops, spoken, demo });
     setReminderSaved(false);
     setReminderTime("08:00");
     say(spoken);
+    window.setTimeout(() => {
+      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
   };
 
+  /** Calls Gemini Vision directly so real scans never silently fall back to stored demo medicines. */
   const scanPhoto = async (data: string) => {
     setBusy(true);
     setScan(null);
     setError("");
     try {
-      const { result, demo } = await scanMedicinePhoto(data, "image/jpeg", lang, effectiveKey);
-      showScan(result, demo);
+      if (!effectiveKey) {
+        showScan(null, false);
+        return;
+      }
+      const result = await identifyMedicine(data, "image/jpeg", lang, effectiveKey);
+      if (!result) {
+        setError(
+          "Could not clearly read the medicine label. Hold the strip steady in good light and tap Retake Photo.",
+        );
+        showScan(null, false);
+        return;
+      }
+      showScan(result, false);
     } catch (err) {
       showScan(null, false);
       const detail =
@@ -173,7 +205,7 @@ function ScanPage() {
     }
   };
 
-  const startCamera = async () => {
+  const startCamera = async (preferredFacing: FacingMode = facing) => {
     cameraRequestRef.current += 1;
     const request = cameraRequestRef.current;
     stopStream();
@@ -193,9 +225,9 @@ function ScanPage() {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            facingMode: { ideal: preferredFacing },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
           },
           audio: false,
         });
@@ -210,6 +242,23 @@ function ScanPage() {
         return;
       }
       streamRef.current = stream;
+
+      // Enable continuous autofocus and detect flashlight support when available on mobile.
+      const track = stream.getVideoTracks()[0];
+      if (track && typeof track.getCapabilities === "function") {
+        const caps = track.getCapabilities() as ExtendedCapabilities;
+        if (caps.torch) setTorchSupported(true);
+        if (caps.focusMode?.includes("continuous")) {
+          try {
+            await track.applyConstraints({
+              advanced: [{ focusMode: "continuous" } as unknown as MediaTrackConstraintSet],
+            });
+          } catch {
+            // Device does not allow runtime focus constraints; default autofocus still runs.
+          }
+        }
+      }
+
       const video = videoRef.current;
       if (!video) throw new Error("Camera preview unavailable");
       video.srcObject = stream;
@@ -228,6 +277,26 @@ function ScanPage() {
         ),
       );
     }
+  };
+
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as unknown as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      setTorchSupported(false);
+    }
+  };
+
+  const flipCamera = () => {
+    const next: FacingMode = facing === "environment" ? "user" : "environment";
+    setFacing(next);
+    void startCamera(next);
   };
 
   const capturePhoto = async () => {
@@ -260,7 +329,6 @@ function ScanPage() {
   // Voice navigation carries a fresh timestamp, including when the scanner is already open.
   useEffect(() => {
     if (!search.live) return;
-    // Deliberately restart on React's development effect replay so the live stream survives it.
     startCameraRef.current();
   }, [search.live]);
 
@@ -286,20 +354,14 @@ function ScanPage() {
       const photo = await fileToJpeg(file);
       if (!photo.data) throw new Error("image");
       setPreview(photo.preview);
-      const { result, demo } = await scanMedicinePhoto(
-        photo.data,
-        "image/jpeg",
-        lang,
-        effectiveKey,
-      );
-      showScan(result, demo);
+      await scanPhoto(photo.data);
     } catch (err) {
       showScan(null, false);
       const detail =
         err instanceof Error && err.message !== "image" ? err.message : t("scanImageError");
       setError(`${t("scanFailed")}: ${detail}`);
-    } finally {
       setBusy(false);
+    } finally {
       if (galleryRef.current) galleryRef.current.value = "";
     }
   };
@@ -359,10 +421,33 @@ function ScanPage() {
           className={cn("flex flex-col gap-4", !cameraVisible && "hidden")}
           data-testid="live-camera-scanner"
         >
-          <div className="flex items-center gap-3">
-            <span className="size-4 shrink-0 animate-pulse rounded-full bg-safe" aria-hidden />
-            <h2 className="text-2xl font-bold">{t("liveCamera")}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <span className="size-4 shrink-0 animate-pulse rounded-full bg-safe" aria-hidden />
+              <h2 className="text-2xl font-bold">{t("liveCamera")}</h2>
+            </div>
+            <div className="flex gap-2">
+              {torchSupported && (
+                <button
+                  type="button"
+                  className={cn(btn.outline, "min-h-12 px-4 text-base", torchOn && "border-safe bg-safe text-safe-foreground")}
+                  onClick={() => void toggleTorch()}
+                >
+                  <Sun aria-hidden />
+                  <span>{torchOn ? "Light On" : "Flashlight"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={cn(btn.outline, "min-h-12 px-4 text-base")}
+                onClick={flipCamera}
+              >
+                <RotateCcw aria-hidden />
+                <span>Flip</span>
+              </button>
+            </div>
           </div>
+
           <div className="relative aspect-video overflow-hidden rounded-2xl border-2 border-safe bg-foreground">
             <video
               ref={videoRef}
@@ -467,6 +552,7 @@ function ScanPage() {
       {scan && (
         <>
           <section
+            ref={resultRef}
             className={cn(cardCls, "flex flex-col gap-4 border-safe")}
             data-testid="scan-result"
           >
@@ -505,7 +591,11 @@ function ScanPage() {
                 </p>
               </>
             ) : (
-              <p className="text-xl font-bold leading-relaxed">{t("scanNoAi")}</p>
+              <p className="text-xl font-bold leading-relaxed">
+                {effectiveKey
+                  ? "Could not read the medicine name clearly. Please hold the label steady in good light and tap Retake Photo."
+                  : t("scanNoAi")}
+              </p>
             )}
           </section>
 
