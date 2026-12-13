@@ -2,6 +2,7 @@ import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import {
   ArrowUpDown,
   BedDouble,
+  Car,
   Footprints,
   LocateFixed,
   MapPinPlus,
@@ -55,6 +56,21 @@ type RouteView =
   | { status: "ready"; destination: Destination; road: RoadRoute; fromCentre: boolean };
 
 const NO_ROUTE: LatLng[] = [];
+
+/** Opens Uber app (or mobile web) with current GPS as pickup and the destination pre-filled. */
+function uberBookingUrl(dest: Destination): string {
+  const params = new URLSearchParams({
+    action: "setPickup",
+    pickup: "my_location",
+    "dropoff[nickname]": dest.name,
+    "dropoff[formatted_address]": dest.name,
+  });
+  if (typeof dest.lat === "number" && typeof dest.lng === "number") {
+    params.set("dropoff[latitude]", String(dest.lat));
+    params.set("dropoff[longitude]", String(dest.lng));
+  }
+  return `https://m.uber.com/ul/?${params.toString()}`;
+}
 
 /** One GPS reading; null when location is denied, missing or slow. */
 function locateOnce(): Promise<LatLng | null> {
@@ -349,6 +365,23 @@ function MapPage() {
         </p>
       )}
 
+      {/* Map sits right at the top so the zoomed route and risk zones are visible immediately */}
+      <ClientOnly fallback={<MapFallback text={t("mapLoading")} />}>
+        <Suspense fallback={<MapFallback text={t("mapLoading")} />}>
+          <MapView
+            markers={markers}
+            zones={zones}
+            user={position}
+            userLabel={t("you")}
+            focusId={focus ?? null}
+            picking={picking}
+            onPick={onPick}
+            destination={routeDestination}
+            route={routeView.status === "ready" ? routeView.road.points : NO_ROUTE}
+          />
+        </Suspense>
+      </ClientOnly>
+
       {routeView.status !== "idle" && (
         <section
           className={cn(cardCls, "flex flex-col gap-3 border-primary")}
@@ -394,15 +427,26 @@ function MapPage() {
             <TouristGuidance />
           )}
           {routeDestination && (
-            <a
-              href={googleNavUrl(routeDestination)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn(btn.safe, "min-h-24 w-full text-2xl [&_svg]:size-10")}
-            >
-              <Navigation aria-hidden />
-              <span>{t("startNav")}</span>
-            </a>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <a
+                href={googleNavUrl(routeDestination)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn(btn.safe, "min-h-20 w-full text-xl [&_svg]:size-8")}
+              >
+                <Navigation aria-hidden />
+                <span>{t("startNav")}</span>
+              </a>
+              <a
+                href={uberBookingUrl(routeDestination)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-20 w-full items-center justify-center gap-3 rounded-2xl bg-neutral-950 px-5 py-4 text-xl font-bold text-white shadow-md transition-colors hover:bg-neutral-800 focus-visible:outline-hidden focus-visible:ring-4 focus-visible:ring-ring [&_svg]:size-8"
+              >
+                <Car aria-hidden />
+                <span>Book Uber</span>
+              </a>
+            </div>
           )}
           <button
             type="button"
@@ -414,6 +458,16 @@ function MapPage() {
           </button>
         </section>
       )}
+
+      <ul className="flex flex-wrap gap-x-5 gap-y-2 text-base font-bold">
+        <Legend cls="bg-safe" label={t("legendHospital")} />
+        <Legend cls="bg-emergency" label={t("legendHospitalRed")} />
+        <Legend cls="bg-primary" label={t("legendHotel")} />
+        <Legend cls="bg-mic" label={t("legendPharmacy")} />
+        <Legend cls="bg-warning" label={t("legendPlace")} />
+        <Legend cls="border-2 border-emergency bg-emergency/30" label={t("riskZone")} />
+        <Legend cls="border-2 border-warning bg-warning/40" label={t("familySpot")} />
+      </ul>
 
       <div className="flex flex-wrap gap-2">
         <Pill
@@ -462,32 +516,6 @@ function MapPage() {
           {t("hotelsLift")}
         </Pill>
       </div>
-
-      <ClientOnly fallback={<MapFallback text={t("mapLoading")} />}>
-        <Suspense fallback={<MapFallback text={t("mapLoading")} />}>
-          <MapView
-            markers={markers}
-            zones={zones}
-            user={position}
-            userLabel={t("you")}
-            focusId={focus ?? null}
-            picking={picking}
-            onPick={onPick}
-            destination={routeDestination}
-            route={routeView.status === "ready" ? routeView.road.points : NO_ROUTE}
-          />
-        </Suspense>
-      </ClientOnly>
-
-      <ul className="flex flex-wrap gap-x-5 gap-y-2 text-base font-bold">
-        <Legend cls="bg-safe" label={t("legendHospital")} />
-        <Legend cls="bg-emergency" label={t("legendHospitalRed")} />
-        <Legend cls="bg-primary" label={t("legendHotel")} />
-        <Legend cls="bg-mic" label={t("legendPharmacy")} />
-        <Legend cls="bg-warning" label={t("legendPlace")} />
-        <Legend cls="border-2 border-emergency bg-emergency/30" label={t("riskZone")} />
-        <Legend cls="border-2 border-warning bg-warning/40" label={t("familySpot")} />
-      </ul>
 
       <section className={cardCls}>
         <h2 className="text-2xl font-bold">{t("addSpot")}</h2>
