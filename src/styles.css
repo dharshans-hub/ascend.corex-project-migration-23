@@ -321,6 +321,31 @@ html[lang="ta"] [role="dialog"] a[class*="rounded"] > span {
   overflow-wrap: break-word;
 }
 
+/* Fix Tamil overflow on top-right header pills (Settings & Medical ID) without touching language buttons */
+html[lang="ta"] header a[href="/medical"],
+html[lang="ta"] header a[href="/caregiver"],
+html[lang="ta"] nav a[href="/medical"],
+html[lang="ta"] nav a[href="/caregiver"] {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 3.5rem;
+  padding: 0.4rem 0.65rem !important;
+  font-size: 0.78rem !important;
+  line-height: 1.2 !important;
+  white-space: normal !important;
+  overflow-wrap: break-word;
+  text-align: center;
+}
+
+html[lang="ta"] header a[href="/medical"] span,
+html[lang="ta"] header a[href="/caregiver"] span,
+html[lang="ta"] nav a[href="/medical"] span,
+html[lang="ta"] nav a[href="/caregiver"] span {
+  font-size: inherit !important;
+  line-height: 1.2 !important;
+  white-space: normal !important;
+}
+
 .leaflet-container button,
 .leaflet-container a,
 html[lang="ta"] .leaflet-container button,
