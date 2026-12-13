@@ -23,10 +23,6 @@
  *
  * The :root and .dark blocks define the actual color values using oklch.
  * All colors MUST use oklch format.
- *
- * To add a new semantic color:
- * 1. Add the variable to :root (light value) and .dark (dark value)
- * 2. Register it in @theme inline as --color-<name>: var(--<name>)
  */
 
 @theme inline {
@@ -82,56 +78,56 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --shadow-card: 0 6px 24px -12px color-mix(in oklab, var(--primary) 35%, transparent);
+  --shadow-card: 0 10px 28px -12px color-mix(in oklab, var(--primary) 32%, transparent);
   --shadow-mic:
-    0 0 0 10px color-mix(in oklab, var(--mic) 22%, transparent),
-    0 0 48px 8px color-mix(in oklab, var(--mic) 45%, transparent);
+    0 0 0 10px color-mix(in oklab, var(--mic) 24%, transparent),
+    0 0 48px 8px color-mix(in oklab, var(--mic) 48%, transparent);
 }
 
-/* Warm off-white with deep navy: the calm senior palette. */
+/* Royal Indigo & Warm Amber: lively, high-contrast senior-friendly palette. */
 :root {
   --radius: 1rem;
-  --background: oklch(0.98 0.014 85);
-  --foreground: oklch(0.23 0.07 262);
-  --card: oklch(0.995 0.004 85);
-  --card-foreground: oklch(0.23 0.07 262);
-  --popover: oklch(0.995 0.004 85);
-  --popover-foreground: oklch(0.23 0.07 262);
-  --primary: oklch(0.25 0.065 252);
-  --primary-foreground: oklch(0.985 0.01 85);
-  --secondary: oklch(0.955 0.017 85);
-  --secondary-foreground: oklch(0.23 0.07 262);
-  --muted: oklch(0.945 0.016 85);
-  --muted-foreground: oklch(0.4 0.05 262);
-  --accent: oklch(0.94 0.045 175);
-  --accent-foreground: oklch(0.23 0.07 262);
-  --destructive: oklch(0.53 0.22 27);
-  --destructive-foreground: oklch(0.99 0.005 85);
-  --emergency: oklch(0.53 0.22 27);
-  --emergency-foreground: oklch(0.99 0.005 85);
-  --emergency-deep: oklch(0.36 0.15 25);
-  --mic: oklch(0.47 0.085 185);
-  --mic-foreground: oklch(0.99 0.005 85);
-  --safe: oklch(0.47 0.13 150);
-  --safe-foreground: oklch(0.99 0.005 85);
-  --warning: oklch(0.84 0.15 85);
-  --warning-foreground: oklch(0.23 0.07 262);
-  --border: oklch(0.82 0.02 85);
-  --input: oklch(0.7 0.04 262);
-  --ring: oklch(0.6 0.17 250);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.968 0.007 247.896);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
+  --background: oklch(0.975 0.012 270);
+  --foreground: oklch(0.21 0.065 268);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.21 0.065 268);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.21 0.065 268);
+  --primary: oklch(0.45 0.21 268);
+  --primary-foreground: oklch(0.99 0.005 270);
+  --secondary: oklch(0.935 0.025 270);
+  --secondary-foreground: oklch(0.22 0.07 268);
+  --muted: oklch(0.94 0.02 270);
+  --muted-foreground: oklch(0.42 0.05 268);
+  --accent: oklch(0.94 0.07 82);
+  --accent-foreground: oklch(0.24 0.07 60);
+  --destructive: oklch(0.54 0.23 18);
+  --destructive-foreground: oklch(0.99 0.005 20);
+  --emergency: oklch(0.54 0.23 18);
+  --emergency-foreground: oklch(0.99 0.005 20);
+  --emergency-deep: oklch(0.38 0.18 18);
+  --mic: oklch(0.52 0.23 292);
+  --mic-foreground: oklch(0.99 0.005 292);
+  --safe: oklch(0.52 0.14 168);
+  --safe-foreground: oklch(0.99 0.005 168);
+  --warning: oklch(0.84 0.165 82);
+  --warning-foreground: oklch(0.24 0.065 55);
+  --border: oklch(0.86 0.03 270);
+  --input: oklch(0.75 0.05 268);
+  --ring: oklch(0.52 0.22 268);
+  --chart-1: oklch(0.55 0.22 268);
+  --chart-2: oklch(0.56 0.15 168);
+  --chart-3: oklch(0.78 0.17 82);
+  --chart-4: oklch(0.56 0.23 292);
+  --chart-5: oklch(0.58 0.22 18);
+  --sidebar: oklch(0.98 0.01 270);
+  --sidebar-foreground: oklch(0.21 0.065 268);
+  --sidebar-primary: oklch(0.45 0.21 268);
+  --sidebar-primary-foreground: oklch(0.99 0.005 270);
+  --sidebar-accent: oklch(0.935 0.025 270);
+  --sidebar-accent-foreground: oklch(0.21 0.065 268);
+  --sidebar-border: oklch(0.88 0.025 270);
+  --sidebar-ring: oklch(0.52 0.22 268);
 }
 
 /* High Contrast toggle: pure black on white, heavier borders. */
@@ -159,6 +155,10 @@ html.hc {
   --ring: oklch(0.5 0.25 260);
 }
 
+html.hc body {
+  background-image: none;
+}
+
 /* A+ Large Text toggle: everything is sized in rem, so this scales the whole app. */
 html.lt {
   font-size: 125%;
@@ -171,6 +171,10 @@ html.lt {
 
   body {
     background-color: var(--color-background);
+    background-image:
+      radial-gradient(circle at top right, oklch(0.84 0.165 82 / 0.18), transparent 45%),
+      radial-gradient(circle at bottom left, oklch(0.45 0.21 268 / 0.12), transparent 48%);
+    background-attachment: fixed;
     color: var(--color-foreground);
     font-family: var(--font-sans);
     font-size: 1.125rem;
@@ -182,13 +186,13 @@ html.lt {
   0%,
   100% {
     box-shadow:
-      0 0 0 8px color-mix(in oklab, var(--mic) 20%, transparent),
-      0 0 36px 4px color-mix(in oklab, var(--mic) 35%, transparent);
+      0 0 0 8px color-mix(in oklab, var(--mic) 22%, transparent),
+      0 0 36px 4px color-mix(in oklab, var(--mic) 38%, transparent);
   }
   50% {
     box-shadow:
-      0 0 0 18px color-mix(in oklab, var(--mic) 14%, transparent),
-      0 0 64px 14px color-mix(in oklab, var(--mic) 50%, transparent);
+      0 0 0 18px color-mix(in oklab, var(--mic) 15%, transparent),
+      0 0 64px 14px color-mix(in oklab, var(--mic) 52%, transparent);
   }
 }
 
