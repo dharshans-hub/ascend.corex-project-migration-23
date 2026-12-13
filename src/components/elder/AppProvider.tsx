@@ -23,11 +23,15 @@ import { NEAREST, localRouteQuery } from "@/elder/routes";
 import { fill, normalizeContacts, type Contact } from "@/elder/sos";
 import {
   createRecognition,
+  honorificFor,
   listenForVoiceChanges,
+  speakAlertText,
   speakText,
+  startVoiceGenderMonitor,
   stopSpeaking,
   transcriptOf,
   type Recognition,
+  type VoiceGender,
 } from "@/elder/speech";
 
 import { AppContext, type Ctx, type DialogKind, type Family } from "./app-context";
@@ -39,7 +43,58 @@ const PREFS = "elderbuddy_prefs";
 const FAMILY = "elderbuddy_family";
 const SPOTS = "elderbuddy_spots";
 const CONTACTS = "elderbuddy_contacts";
+const DEMO_PROFILE_KEY = "elderbuddy_profile";
 const MIC_SILENCE_STOP_MS = 1500;
+
+const DEMO_CONTACTS: Contact[] = [
+  { name: "Arjun (Son - Coimbatore)", phone: "+91 98422 11088" },
+  { name: "Dr. Meenakshi (KMCH)", phone: "+91 98422 44210" },
+  { name: "Priya (Daughter)", phone: "+91 97894 55320" },
+];
+
+const DEMO_PROFILE = {
+  name: "Ramasamy S.",
+  age: 72,
+  bloodGroup: "O+",
+  address: "RS Puram, Coimbatore, Tamil Nadu",
+  conditions: "BP & Diabetes (Daily Meds)",
+  emergencyContact: "Arjun (Son) - +91 98422 11088",
+};
+
+function withHonorific(text: string, gender: VoiceGender, lang: Lang): string {
+  const clean = text.trim();
+  if (!clean) return clean;
+  if (/\b(sir|madam)\b|சார்|மேடம்|सर|मैडम|ಸರ್|ಮೇಡಂ/i.test(clean)) return clean;
+  const title = honorificFor(gender, lang);
+  return title ? `${title}, ${clean}` : clean;
+}
+
+function inferGenderHint(text: string): VoiceGender | null {
+  if (/\b(madam|ma'am|female|woman|lady)\b|மேடம்|பெண்|मैडम|ಮೇಡಂ/i.test(text)) return "female";
+  if (/\b(sir|male|man|gentleman)\b|சார்|ஆண்|सर|ಸರ್/i.test(text)) return "male";
+  return null;
+}
+
+function buildNoReplyAlert(
+  lang: Lang,
+  gender: VoiceGender,
+  contactName: string,
+  contactPhone: string,
+): string {
+  const title = honorificFor(gender, lang);
+  const target = contactName || "Family";
+  const phonePart = contactPhone ? ` (${contactPhone})` : "";
+  switch (lang) {
+    case "ta":
+      return `${title}, உங்களிடம் இருந்து பதில் இல்லை. ${DEMO_PROFILE.name} அவர்களின் நேரடி இருப்பிடம் மற்றும் மருத்துவ விவரங்களை அவசர தொடர்பு ${target}${phonePart} அவர்களுக்கு தானாக பகிர்கிறேன்.`;
+    case "hi":
+      return `${title}, आपकी ओर से कोई जवाब नहीं मिला। ${DEMO_PROFILE.name} की लाइव लोकेशन और मेडिकल जानकारी इमरजेंसी कॉन्टैक्ट ${target}${phonePart} को अपने आप भेजी जा रही है।`;
+    case "kn":
+      return `${title}, ನಿಮ್ಮಿಂದ ಯಾವುದೇ ಉತ್ತರ ಸಿಗಲಿಲ್ಲ. ${DEMO_PROFILE.name} ಅವರ ಲೈವ್ ಲೊಕೇಶನ್ ಮತ್ತು ವೈದ್ಯಕೀಯ ವಿವರಗಳನ್ನು ತುರ್ತು ಸಂಪರ್ಕ ${target}${phonePart} ಅವರಿಗೆ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಕಳುಹಿಸಲಾಗುತ್ತಿದೆ.`;
+    default:
+      return `${title}, no reply detected. Automatically sharing ${DEMO_PROFILE.name}'s live location and medical profile (${DEMO_PROFILE.bloodGroup}, ${DEMO_PROFILE.address}) with emergency contact ${target}${phonePart}.`;
+  }
+}
 
 function openUberBooking(destination: string) {
   const params = new URLSearchParams({
@@ -119,7 +174,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [largeText, setLargeText] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [apiKey, setApiKeyState] = useState("");
-  const [contacts, setContactsState] = useState<Contact[]>(() => normalizeContacts(null, null));
+  const [contacts, setContactsState] = useState<Contact[]>(() =>
+    normalizeContacts(DEMO_CONTACTS, null),
+  );
   const family = useMemo<Family>(() => contacts[0] ?? { name: "", phone: "" }, [contacts]);
   const [spots, setSpots] = useState<SpotAlert[]>([]);
   const [position, setPosition] = useState<LatLng | null>(null);
@@ -138,6 +195,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [dialog, setDialog] = useState<DialogKind>("none");
 
   const recRef = useRef<Recognition | null>(null);
+  const genderMonitorRef = useRef<{ stop: () => VoiceGender | null } | null>(null);
+  const voiceGenderRef = useRef<VoiceGender>("male");
+  const manualStopRef = useRef(false);
   const silenceTimerRef = useRef<number | null>(null);
   const requestRef = useRef(0);
   const historyRef = useRef<VoiceTurn[]>([]);
@@ -152,7 +212,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Load everything saved on this device once the browser is ready.
+  const stopGenderMonitor = useCallback(() => {
+    const monitor = genderMonitorRef.current;
+    genderMonitorRef.current = null;
+    if (!monitor) return;
+    const detected = monitor.stop();
+    if (detected) voiceGenderRef.current = detected;
+  }, []);
+
+  // Load everything saved on this device once the browser is ready; seed demo user details if empty.
   useEffect(() => {
     const prefs = readJson(PREFS);
     const savedLang = prop(prefs, "lang");
@@ -161,7 +229,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLargeText(prop(prefs, "largeText") === true);
     setHighContrast(prop(prefs, "highContrast") === true);
     setApiKeyState(window.localStorage.getItem(KEY_STORAGE) ?? "");
-    setContactsState(normalizeContacts(readJson(CONTACTS), readJson(FAMILY)));
+
+    const savedContacts = normalizeContacts(readJson(CONTACTS), readJson(FAMILY));
+    const hasRealContact = savedContacts.some((c) => c.phone.trim() !== "");
+    const readyContacts = hasRealContact ? savedContacts : normalizeContacts(DEMO_CONTACTS, null);
+    setContactsState(readyContacts);
+    if (!hasRealContact) {
+      writeJson(CONTACTS, readyContacts);
+      writeJson(FAMILY, readyContacts[0]);
+    }
+    if (!readJson(DEMO_PROFILE_KEY)) {
+      writeJson(DEMO_PROFILE_KEY, DEMO_PROFILE);
+    }
+
     const savedSpots = readJson(SPOTS);
     setSpots(Array.isArray(savedSpots) ? savedSpots.filter(isSpotAlert) : []);
     setLoaded(true);
@@ -181,7 +261,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [largeText, highContrast, lang]);
 
   const langRef = useRef(lang);
-
   useLayoutEffect(() => {
     langRef.current = lang;
   });
@@ -194,13 +273,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     posRef.current = position;
   });
+  const contactsRef = useRef(contacts);
+  useLayoutEffect(() => {
+    contactsRef.current = contacts;
+  });
 
   const t = useCallback((k: StrKey) => tr(lang, k), [lang]);
 
+  // Normal pickup / assistant voice (warm, brighter pitch)
   const say = useCallback(
     (text: string) => {
-      // Never let the app's own voice become the next microphone transcript.
       clearSilenceTimer();
+      stopGenderMonitor();
       const recognition = recRef.current;
       recRef.current = null;
       recognition?.abort();
@@ -208,16 +292,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
       setVoiceExpanded(true);
       setSpeaking(true);
-      void speakText(text, langRef.current).then((result) => {
-        // Newer speech took over: it owns the panel now.
+      void speakText(text, langRef.current, { mode: "normal", pitch: 1.08 }).then((result) => {
         if (result === "stopped") return;
         setSpeaking(false);
         if (result === "done") setVoiceExpanded(false);
         else collapseTimerRef.current = window.setTimeout(() => setVoiceExpanded(false), 3000);
       });
     },
-    [clearSilenceTimer],
+    [clearSilenceTimer, stopGenderMonitor],
   );
+
+  // Distinct auto-share alert voice when the user does not reply
+  const sayAlert = useCallback(
+    (text: string) => {
+      clearSilenceTimer();
+      stopGenderMonitor();
+      const recognition = recRef.current;
+      recRef.current = null;
+      recognition?.abort();
+      setListening(false);
+      if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
+      setVoiceExpanded(true);
+      setSpeaking(true);
+      void speakAlertText(text, langRef.current).then((result) => {
+        if (result === "stopped") return;
+        setSpeaking(false);
+        if (result === "done") setVoiceExpanded(false);
+        else collapseTimerRef.current = window.setTimeout(() => setVoiceExpanded(false), 3500);
+      });
+    },
+    [clearSilenceTimer, stopGenderMonitor],
+  );
+
+  const triggerNoReplyAutoShare = useCallback(() => {
+    const primary = contactsRef.current[0] ?? DEMO_CONTACTS[0];
+    const alertMsg = buildNoReplyAlert(
+      langRef.current,
+      voiceGenderRef.current,
+      primary.name,
+      primary.phone,
+    );
+    setReply(alertMsg);
+    setReplyLocal(true);
+    setNotice(
+      `Auto-sharing live location for ${DEMO_PROFILE.name} (${DEMO_PROFILE.age} yrs, ${DEMO_PROFILE.bloodGroup}) to ${primary.name}`,
+    );
+    setDialog("sos");
+    sayAlert(alertMsg);
+  }, [sayAlert]);
 
   const autoLanguage = useCallback((l: Lang) => {
     if (l === langRef.current) return;
@@ -257,7 +379,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const next = normalizeContacts(list, null);
     setContactsState(next);
     writeJson(CONTACTS, next);
-    // Keep the older single-contact key in step so nothing that reads it is lost.
     writeJson(FAMILY, next[0]);
   }, []);
 
@@ -284,7 +405,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const confirm = useCallback(
     (key: StrKey) => {
-      const text = tr(langRef.current, key);
+      const text = withHonorific(tr(langRef.current, key), voiceGenderRef.current, langRef.current);
       setReply(text);
       setReplyLocal(false);
       say(text);
@@ -296,7 +417,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (action: LocalVoiceAction, destination = "") => {
       switch (action) {
         case "SHOW_ROUTE":
-          // The map screen finds the place, zooms to the road route and shows risk warnings.
           void navigate({ to: "/map", search: { to: destination.trim() || NEAREST } });
           break;
         case "BOOK_UBER":
@@ -397,6 +517,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (raw: string) => {
       const text = raw.trim();
       if (!text) return;
+      const genderHint = inferGenderHint(text);
+      if (genderHint) voiceGenderRef.current = genderHint;
+
       const detected = detectLocalLanguage(text);
       if (detected) autoLanguage(detected);
       const askedIn = langRef.current;
@@ -410,8 +533,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const hasKey = keyRef.current !== "";
       const isUberRequest = /\buber\b|ஊபர்|उबर|ಉಬರ್/i.test(text);
 
-      // Check local route query. Offline: act and speak immediately. Online: open map immediately,
-      // then let Gemini speak the route, elder risk warning, and handle English-in-Tamil-script switches.
       const routeQuery =
         isUberRequest || command === "ambulance" || command === "emergency"
           ? null
@@ -421,7 +542,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         executeAction("SHOW_ROUTE", routeQuery);
         if (!hasKey) {
           setThinking(false);
-          const answer = `${tr(askedIn, "opRoute")}${guidance ? ` ${guidanceSpeech(guidance, askedIn)}` : ""}`;
+          const rawAnswer = `${tr(askedIn, "opRoute")}${guidance ? ` ${guidanceSpeech(guidance, askedIn)}` : ""}`;
+          const answer = withHonorific(rawAnswer, voiceGenderRef.current, askedIn);
           setReply(answer);
           setReplyLocal(true);
           remember(text, answer, askedIn);
@@ -432,12 +554,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const localAction = routeQuery === null && command ? actionForCommand(command) : null;
 
-      // Direct UI commands ("Open hospitals", "Go back", "Call 108", "Large text") act with zero lag
-      // and do not wait for a slow duplicate Gemini round-trip.
       if (localAction) {
         setThinking(false);
         runLocalAction(localAction);
-        remember(text, tr(langRef.current, confirmationFor(localAction)), langRef.current);
+        const addressed = withHonorific(
+          tr(langRef.current, confirmationFor(localAction)),
+          voiceGenderRef.current,
+          langRef.current,
+        );
+        remember(text, addressed, langRef.current);
         return;
       }
 
@@ -493,7 +618,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
               ? ` ${guidanceSpeech(spokenGuidance, answerLang)}`
               : "";
 
-          const answerText = `${answer.reply}${riskAddon}${guidanceAddon}`.trim();
+          const rawText = `${answer.reply}${riskAddon}${guidanceAddon}`.trim();
+          const answerText = withHonorific(rawText, voiceGenderRef.current, answerLang);
           setReply(answerText);
           setReplyLocal(answer.source === "local");
           remember(text, answerText, answerLang);
@@ -526,13 +652,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
 
   const stopListening = useCallback(() => {
+    manualStopRef.current = true;
     clearSilenceTimer();
+    stopGenderMonitor();
     recRef.current?.stop();
-  }, [clearSilenceTimer]);
+  }, [clearSilenceTimer, stopGenderMonitor]);
 
   // Called straight from the tap, so the browser starts the microphone at once.
   const startListening = useCallback(() => {
+    manualStopRef.current = false;
     clearSilenceTimer();
+    stopGenderMonitor();
     stopSpeaking();
     setSpeaking(false);
     setVoiceExpanded(true);
@@ -546,17 +676,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     recRef.current = rec;
-    // Read the language at tap time from the ref: en-IN, ta-IN, hi-IN or kn-IN.
     rec.lang = localeOf(langRef.current);
     rec.interimResults = true;
     rec.continuous = false;
     let heard = "";
-    let stopped = false;
+    let hardError = false;
 
     rec.addEventListener("result", (e) => {
       heard = transcriptOf(e).text;
       setTranscript(heard);
-      // Auto-stop shortly after the user finishes speaking instead of waiting for browser timeout.
       clearSilenceTimer();
       if (heard.trim()) {
         silenceTimerRef.current = window.setTimeout(() => {
@@ -567,19 +695,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     rec.addEventListener("error", (e) => {
       clearSilenceTimer();
-      stopped = true;
-      if (e.error === "aborted") return;
-      setNotice(tr(langRef.current, e.error === "no-speech" ? "notHeard" : "micBlocked"));
+      stopGenderMonitor();
+      if (e.error === "aborted") {
+        hardError = true;
+        return;
+      }
+      if (e.error === "no-speech") {
+        // Handled once on "end" so the no-reply auto-share alert speaks cleanly.
+        return;
+      }
+      hardError = true;
+      setNotice(tr(langRef.current, "micBlocked"));
     });
 
     rec.addEventListener("end", () => {
       clearSilenceTimer();
+      stopGenderMonitor();
       setListening(false);
       if (recRef.current !== rec) return;
       recRef.current = null;
       const text = heard.trim();
-      if (text) askRef.current(text);
-      else if (!stopped) setNotice(tr(langRef.current, "notHeard"));
+      if (text) {
+        askRef.current(text);
+      } else if (!hardError && !manualStopRef.current) {
+        triggerNoReplyAutoShare();
+      }
     });
 
     setTranscript("");
@@ -588,13 +728,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       rec.start();
       setListening(true);
+      try {
+        genderMonitorRef.current = startVoiceGenderMonitor();
+      } catch {
+        // Safely continue speech recognition even if pitch monitoring is unavailable.
+      }
     } catch {
       setNotice(tr(langRef.current, "micBlocked"));
     }
-  }, [clearSilenceTimer]);
+  }, [clearSilenceTimer, stopGenderMonitor, triggerNoReplyAutoShare]);
 
   const clearVoice = useCallback(() => {
+    manualStopRef.current = true;
     clearSilenceTimer();
+    stopGenderMonitor();
     requestRef.current += 1;
     recRef.current?.abort();
     stopSpeaking();
@@ -605,7 +752,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTranscript("");
     setReply("");
     setNotice("");
-  }, [clearSilenceTimer]);
+  }, [clearSilenceTimer, stopGenderMonitor]);
 
   const expandVoice = useCallback(() => setVoiceExpanded(true), []);
 
