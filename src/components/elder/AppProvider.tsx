@@ -41,6 +41,22 @@ const SPOTS = "elderbuddy_spots";
 const CONTACTS = "elderbuddy_contacts";
 const MIC_SILENCE_STOP_MS = 1500;
 
+function openUberBooking(destination: string) {
+  const params = new URLSearchParams({
+    action: "setPickup",
+    pickup: "my_location",
+  });
+  const place = destination.trim();
+  if (place) {
+    params.set("dropoff[nickname]", place);
+    params.set("dropoff[formatted_address]", place);
+  }
+  const url = `https://m.uber.com/ul/?${params.toString()}`;
+  window.setTimeout(() => {
+    window.location.href = url;
+  }, 1200);
+}
+
 function readJson(key: string): unknown {
   try {
     const raw = window.localStorage.getItem(key);
@@ -70,6 +86,7 @@ function confirmationFor(action: LocalVoiceAction): StrKey {
     case "OPEN_PLACES":
       return "opPlaces";
     case "SHOW_ROUTE":
+    case "BOOK_UBER":
       return "opRoute";
     case "OPEN_MEDICINE":
       return "opScan";
@@ -282,6 +299,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // The map screen finds the place, zooms to the road route and shows risk warnings.
           void navigate({ to: "/map", search: { to: destination.trim() || NEAREST } });
           break;
+        case "BOOK_UBER":
+          openUberBooking(destination);
+          break;
         case "OPEN_HOSPITALS":
           void navigate({ to: "/hospitals" });
           break;
@@ -388,11 +408,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const guidance = detectGuidance(text, askedIn);
       const command = matchCommand(text);
       const hasKey = keyRef.current !== "";
+      const isUberRequest = /\buber\b|ஊபர்|उबर|ಉಬರ್/i.test(text);
 
       // Check local route query. Offline: act and speak immediately. Online: open map immediately,
       // then let Gemini speak the route, elder risk warning, and handle English-in-Tamil-script switches.
       const routeQuery =
-        command === "ambulance" || command === "emergency"
+        isUberRequest || command === "ambulance" || command === "emergency"
           ? null
           : localRouteQuery(text, hasKey);
 
@@ -468,7 +489,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               ? ` ${answer.riskWarning}`
               : "";
           const guidanceAddon =
-            spokenGuidance && answer.action !== "SHOW_ROUTE"
+            spokenGuidance && answer.action !== "SHOW_ROUTE" && answer.action !== "BOOK_UBER"
               ? ` ${guidanceSpeech(spokenGuidance, answerLang)}`
               : "";
 
